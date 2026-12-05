@@ -63,6 +63,7 @@ function priceCandidate(p: Protocol) {
     slug:p.slug, name:p.name, category:p.category || 'Other', chains:p.chains,
     watch:watch.has(p.slug), tvl:p.tvl_usd, change:p.change_7d, days,
     odds, launch, nearest, implied_value_usd:implied,
+    capFit:model.value.explain(p), proxyFit:model.odds.explain(p),
     low:Math.max(1, Math.round(implied * Math.exp(model.value.lo))),
     high:Math.round(implied * Math.exp(model.value.hi)),
     ...fieldPlan(p, days, implied)

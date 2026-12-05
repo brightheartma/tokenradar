@@ -11,7 +11,7 @@ const v=board.value,o=board.odds;
 byId('stamp').textContent='SEALED SNAPSHOT  /  '+board.as_of;
 const costs=r=>r.fees+r.carry;
 const signed=n=>n===null?'7d missing':(n>=0?'+':'')+n.toFixed(1)+'%';
-byId('intro').textContent='Ranked by peer launch cap × token-record proxy. Wallet returns assume a $1,000 position for 90 days.';
+byId('intro').textContent='Implied cap = peer cap × token-record proxy. TVL, weekly growth and tracking age come from the sealed snapshot.';
 const highestCap = rows[0];
 const highestReturn = rows.reduce((leader, row) => row.hourly > leader.hourly ? row : leader);
 byId('budget').textContent = '$1,000 stake · 90 days · 5% distribution pool · 4% annual carry';
@@ -31,12 +31,26 @@ byId('leaders').innerHTML = leaderCard(highestCap, 'HIGHEST IMPLIED CAP') +
   leaderCard(highestReturn, 'HIGHEST NET PER HOUR');
 const colors=['#397452','#97ac78','#d1ab6e','#8e9d99','#b7c2c8'];
 const buckets=Object.entries(board.ledger);
-byId('ledger').innerHTML='<div class="bar">'+buckets.map(([,n],i)=>'<i style="width:'+n/totals*100+'%;background:'+colors[i]+'"></i>').join('')+'</div><div class="ledgerkey">'+buckets.map(([k,n],i)=>'<span><i class="dot" style="background:'+colors[i]+'"></i>'+k+' '+n+'</span>').join('')+'</div><details><summary>'+totals+'/'+board.examined+' accounted · '+board.covered+'/'+board.watchCount+' watchlist · inspect names</summary><div class="inventory">'+buckets.map(([k,n])=>'<details><summary>'+k+' · '+n+'</summary>'+board.inventory.filter(p=>p.lane===k).map(p=>safe(p.name)).join(' · ')+'</details>').join('')+'</div></details>';
-const foldRatio=scores=>scores.map(n=>Math.exp(n).toFixed(2)+'×').join(' / ');
-byId('model').innerHTML='<p class="selfcheck"><b>'+Math.exp(v.loss).toFixed(2)+'×</b> cap error vs '+Math.exp(v.base).toFixed(2)+'× flat · <b>'+Math.round(v.n*v.coverage)+'/'+v.n+'</b> in the 80% band</p>'+
- '<p class="note">Wide peer band: ÷'+Math.exp(-v.lo).toFixed(0)+' to ×'+Math.exp(v.hi).toFixed(0)+'. Token-record Brier '+o.loss.toFixed(3)+' vs '+o.base.toFixed(3)+' flat. No launch dates.</p>'+
- '<details><summary>Model terms and earlier tests</summary><p>Cap terms: '+v.terms.join(', ')+'. Proxy terms: '+o.terms.join(', ')+'. Reach counts chains. Age starts at listing. Peers use TVL and sector. Every retained term lowered error in both earlier listing cohorts. Cap folds '+foldRatio(v.folds)+' vs '+foldRatio(v.baseline)+' flat. The last '+v.n+' dated caps test current peer values. Range fixes the proxy and spans the earlier cohorts’ outer 10th and 90th percentile residuals.</p></details>';
-const scoreLabels = {size:'TVL', growth:'7-day growth', age:'Tracking age', reach:'Chain count', peers:'Size / sector peers'};
+const laneNotes={
+  Ranked:'No token recorded in the snapshot. Includes the qualifying watchlist and early candidates.',
+  Recorded:'Token symbol, price-service ID or market cap is present.',
+  Products:'Bridges, custodial or staking products and other wrapped exposures. Product screening takes precedence over a token record.',
+  Related:'Possible token-family, vault or versioned product, set aside conservatively.',
+  Unresolved:'Above the watchlist floor without a qualifying watchlist record. Parent IDs are unavailable.'
+};
+byId('ledger').innerHTML='<div class="bar">'+buckets.map(([,n],i)=>'<i style="width:'+n/totals*100+'%;background:'+colors[i]+'"></i>').join('')+'</div><div class="ledgerkey">'+buckets.map(([k,n],i)=>'<span><i class="dot" style="background:'+colors[i]+'"></i>'+k+' '+n+'</span>').join('')+'</div><details><summary>'+totals+'/'+board.examined+' accounted · '+board.covered+'/'+board.watchCount+' watchlist · inspect names</summary><div class="inventory">'+buckets.map(([k,n])=>'<details><summary>'+k+' · '+n+'</summary><p>'+laneNotes[k]+'</p>'+board.inventory.filter(p=>p.lane===k).map(p=>safe(p.name)).join(' · ')+'</details>').join('')+'</div></details>';
+const capError=n=>Math.exp(n).toFixed(2)+'×';
+const band='÷'+Math.exp(-v.lo).toFixed(0)+' to ×'+Math.exp(v.hi).toFixed(0);
+const scoreLabels={size:'TVL',growth:'7d growth',age:'Tracked age',reach:'Chains',peers:'Peers',sectorSize:'Sector-relative TVL'};
+byId('model').innerHTML=`<p class="selfcheck"><b>${capError(v.loss)}</b> cap error vs ${capError(v.base)} flat ·
+  <b>${Math.round(v.n*v.coverage)}/${v.n}</b> inside ${band}</p>
+  <p class="note">80% target · reused dated cohort. Undated cross-check: ${v.undated.hits}/${v.undated.n} inside,
+  ${capError(v.undated.loss)} error vs ${capError(v.undated.base)} flat.</p>
+  <details><summary>Retained terms and two earlier tests</summary><p>Cap uses TVL, growth and chain count.
+  The token-record proxy uses growth, age, size/sector peers and relative TVL within sector.
+  Its Brier score is ${o.loss.toFixed(3)} vs ${o.base.toFixed(3)} flat. Listing dates order the tests.
+  Future launch dates are unavailable. The undated check trains only on dated peers.
+  The range holds the proxy fixed and uses outer equal-tail bounds from the two earlier cohorts.</p></details>`;
 function foldTable(model, title, format) {
   const stages = [{term:'Flat baseline', scores:model.baseline}, ...model.accepted];
   const body = stages.map(stage => `<tr><td>${scoreLabels[stage.term] || stage.term}</td>
@@ -59,10 +73,10 @@ function renderBoard(){
   byId('overview').classList.toggle('lens',lens);
   byId('sensitivity').hidden=!lens;
   if(lens){
-    byId('sensitivity').innerHTML='<div class="lenshead"><h2>What if the allocation halves?</h2><span>90 days · $1,000 position · same fees and carry</span></div><div class="stressgrid">'+selected.slice(0,3).map(r=>
+    byId('sensitivity').innerHTML='<div class="lenshead"><h2>What if the allocation halves?</h2><span>Rank 1 '+safe(highestCap.name)+' · '+highestCap.verdict+' · '+usd(highestCap.halfNet)+' at half pool</span></div><div class="stressgrid">'+selected.slice(0,3).map(r=>
       '<article><small>IMPLIED RANK '+r.rank+' / '+rows.length+'</small><h3>'+safe(r.name)+'</h3>'+
-      line('Gross at 5% of cap',usd(r.gross))+line('Fees + carry',usd(costs(r)))+
-      line('Net at 2.5% of cap',usd(r.halfNet))+'<p class="note">Break-even pool '+pct(r.breakEven)+' of cap</p></article>').join('')+'</div>';
+      line('5% pool · '+r.verdict,usd(r.net)+' net')+line('Pool needed for $15/hr',pct(r.farmPool))+
+      line('2.5% pool · '+r.halfVerdict,usd(r.halfNet)+' net')+'<p class="note">Break-even pool '+pct(r.breakEven)+' of cap</p></article>').join('')+'</div>';
   }
   byId('boardtitle').textContent=scope==='Early'&&sort==='hourly'?'Early discoveries by wallet return':'Protocol board';
   byId('count').textContent=selected.length+' of '+rows.length+' protocols';
@@ -74,13 +88,22 @@ byId('search').oninput=byId('sort').onchange=renderBoard;
 function select(id,options,current,label){
   return '<label>'+label+' <select id="'+id+'">'+options.map(([n,s])=>'<option value="'+n+'" '+(n===current?'selected':'')+'>'+s+'</option>').join('')+'</select></label>';
 }
+function traceLine(fit, kind) {
+  const cap=kind==='cap';
+  const start=cap?money(Math.exp(fit.base)):pct(fit.base);
+  const pieces=fit.effects.map(({term,delta})=>{
+    const adjustment=cap?'×'+Math.exp(delta).toFixed(2):(delta>=0?'+':'')+(100*delta).toFixed(1)+'pp';
+    return scoreLabels[term]+' '+adjustment;
+  });
+  return '<p class="trace"><b>'+start+' base</b> · '+pieces.join(' · ')+(cap?'':' · bounded 1–99%')+'</p>';
+}
 function detail(r){
   const recomputed=Math.round(r.launch*r.odds);
   byId('detail').innerHTML='<a class="back" href="#">← Protocol board</a><div><small>PROTOCOL FILE &nbsp; / &nbsp; RANK '+r.rank+' OF '+rows.length+'</small><h1>'+safe(r.name)+'<span>.</span></h1><p class="heroMeta">'+safe(r.category)+' · '+safe(r.chains.slice(0,4).join(' / '))+(r.chains.length>4?' +'+(r.chains.length-4):'')+' · '+(r.days===null?'Unknown listing age':r.days+' days tracked')+' · '+(r.change===null?'7d unreported':r.change.toFixed(1)+'% TVL in 7d')+'</p></div>'+
-  '<div class="detailgrid"><div><article class="card"><h2>Valuation bridge</h2>'+line('Snapshot TVL',money(r.tvl))+line('Peer estimate if launched',money(r.launch))+line('Token-record proxy',pct(r.odds))+line('Odds-adjusted implied value',money(r.implied_value_usd))+line('Peer residual range',money(r.low)+' – '+money(r.high))+'<p class="math">round(launch × proxy) = $'+recomputed.toLocaleString('en-US')+'</p><p class="check">'+(recomputed===r.implied_value_usd?'✓ Matches board.json':'Value mismatch')+'</p></article>'+
+  '<div class="detailgrid"><div><article class="card"><h2>Valuation bridge</h2>'+line('Peer estimate if launched',money(r.launch))+traceLine(r.capFit,'cap')+line('Token-record proxy',pct(r.odds))+traceLine(r.proxyFit,'proxy')+line('Odds-adjusted implied value',money(r.implied_value_usd))+line('Peer residual range',money(r.low)+' – '+money(r.high))+ '<p class="check">'+(recomputed===r.implied_value_usd?'✓ Cap × proxy matches board.json':'Value mismatch')+'</p></article>'+
   '<article class="card"><h2>Nearest priced peers</h2>'+r.nearest.map(p=>line(safe(p.name)+' · '+safe(p.category),money(p.tvl)+' / '+money(p.cap))).join('')+'<p class="note">TVL / observed token cap. Distance uses absolute log TVL difference plus 2 for a different sector.</p></article>'+
   '<article class="card"><h2>Participation scenario</h2><div class="scenarios">'+select('deposit',[[250,'$250'],[1000,'$1k'],[5000,'$5k']],1000,'Stake')+select('drop',[[.01,'1%'],[.05,'5%'],[.1,'10%']],.05,'Drop')+select('days',[[30,'30d'],[90,'90d'],[180,'180d']],90,'Hold')+'</div><div id="scenario"></div></article></div>'+
-  '<article class="card"><h2>Field plan &nbsp;'+badge(r.verdict)+'</h2><p class="note">Default plan · $1,000 principal · 90 days · 50 active minutes · fees are allowances</p><ol class="plan">'+r.farm_steps.map(s=>{const [t,c,...body]=s.split(' · ');return '<li><b>'+safe(t+' / '+c)+'</b><span>'+safe(body.join(' · '))+'</span></li>';}).join('')+'</ol></article></div>';
+  '<article class="card"><h2>Field plan &nbsp;'+badge(r.verdict)+'</h2><p class="note">Default plan · $1,000 principal · 90 days · 50 active minutes · fees are allowances</p><p class="plancompare">'+safe(r.name)+' '+usd(r.net)+' net · '+safe(highestCap.name)+' (rank 1) '+usd(highestCap.net)+' · same wallet</p><ol class="plan">'+r.farm_steps.map(s=>{const [t,c,...body]=s.split(' · ');return '<li><b>'+safe(t+' / '+c)+'</b><span>'+safe(body.join(' · '))+'</span></li>';}).join('')+'</ol></article></div>';
   function scenario(){
     const deposit = Number(byId('deposit').value);
     const horizon = Number(byId('days').value);

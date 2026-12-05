@@ -92,7 +92,7 @@ export function fieldPlan(p: Subject & {tvl_usd:number,change_7d:number|null}, d
     'Save the quote, asset units and receipt or simulation ID. Record '+(days===null?'unknown tracking age':days+' days tracked')+' separately from any eligibility start date.',
     'On days 30, 60 and 90 recheck user eligibility, remaining capacity and the exit quote. End the trial if terms change.',
     'Quote a full exit on '+chain+' and check the proceeds against principal. Budget $'+legFee+' for exit. Revoke unused approvals and log any extra fee.',
-    'Reconcile the 90-day case at $'+net.toFixed(2)+' net. Halving the assumed distribution leaves $'+halfNet.toFixed(2)+' net. No drop costs $'+costs.toFixed(2)+' before asset losses.'
+    'At day 90 compare the assumed 5% pool with the '+(100*wallet.farmPool).toFixed(2)+'% needed for $15 per active hour. A half pool leaves $'+halfNet.toFixed(2)+' net ('+wallet.halfVerdict+'); no distribution costs $'+costs.toFixed(2)+' before asset losses.'
   ];
   const farm_steps = steps.map((instruction, index) => {
     const leg = index === 4 || index === 7;
