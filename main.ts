@@ -85,7 +85,10 @@ const excludedOnBoard = candidates.filter(product).length;
 if (covered !== watch.size || excludedOnBoard || candidates.some(recorded)) {
   throw Error('Universe classification failed the watchlist or token exclusion check');
 }
+const farms = rows.filter(row => row.verdict === 'FARM');
+const farmsAtLowCap = farms.filter(row => row.low >= row.requiredImpliedCap).length;
 const board = {
+  farmCount:farms.length, farmsAtLowCap,
   as_of:snapshot.as_of, examined:inventory.length, inventory, ledger, covered,
   watchCount:watch.size, excludedOnBoard, priced:model.priced.length, oddsN:pool.length,
   value:model.value.metrics, odds:model.odds.metrics, rows

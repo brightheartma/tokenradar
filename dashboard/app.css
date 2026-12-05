@@ -43,3 +43,11 @@ table{background:#fafbf4}th{background:#e7ede1}td:nth-child(6){background:#edf2e
 #detail .back {margin-bottom:5px}
 #detail .detailgrid {margin-top:8px}
 #detail .card {padding-block:11px;margin-bottom:9px}
+#fit-example{display:grid;grid-template-columns:1.4fr 1fr 1.1fr 1fr;border-block:1px solid var(--line);margin-top:12px;padding:10px 0;gap:10px}
+#fit-example div{padding-left:13px;border-left:2px solid #9daf91}
+#fit-example strong,#fit-example span,.captest span{display:block}
+#fit-example strong{font:25px/1.15 Georgia,serif}
+#fit-example span,.captest span{font-size:12px;color:var(--muted)}
+.captest{padding:6px 10px;margin:0 0 6px;background:#f0f3e8}
+.lens #fit-example{display:none}
+@media(max-width:800px){#fit-example{grid-template-columns:1fr 1fr}}

@@ -13,6 +13,19 @@ const costs=r=>r.fees+r.carry;
 const signed=n=>n===null?'7d missing':(n>=0?'+':'')+n.toFixed(1)+'%';
 byId('intro').textContent='Implied cap = peer cap × token-record proxy. TVL, weekly growth and tracking age come from the sealed snapshot.';
 const highestCap = rows[0];
+function fitExample(row) {
+  const title=safe(row.name);
+  const days=row.days===null?'tracking age missing':row.days+' days tracked';
+  return `<div><small>RANK ${row.rank} · SNAPSHOT INPUTS</small><strong>${title}</strong>
+    <span>${money(row.tvl)} TVL · ${signed(row.change)} in 7d · ${days}</span></div>
+    <div><small>CONDITIONAL TOKEN CAP</small><strong>${money(row.launch)}</strong>
+    <span>TVL, 7d growth, chain count</span></div>
+    <div><small>× TOKEN-RECORD PROXY</small><strong>${pct(row.odds)}</strong>
+    <span>Growth, tracking age, sector and size</span></div>
+    <div><small>= IMPLIED CAP</small><strong>${money(row.implied_value_usd)}</strong>
+    <span>Peer range ${money(row.low)}–${money(row.high)}</span></div>`;
+}
+byId('fit-example').innerHTML=fitExample(highestCap);
 const highestReturn = rows.reduce((leader, row) => row.hourly > leader.hourly ? row : leader);
 byId('budget').textContent = '$1,000 stake · 90 days · 5% distribution pool · 4% annual carry';
 function leaderCard(row, title) {
@@ -40,20 +53,20 @@ const laneNotes={
 };
 byId('ledger').innerHTML='<div class="bar">'+buckets.map(([,n],i)=>'<i style="width:'+n/totals*100+'%;background:'+colors[i]+'"></i>').join('')+'</div><div class="ledgerkey">'+buckets.map(([k,n],i)=>'<span><i class="dot" style="background:'+colors[i]+'"></i>'+k+' '+n+'</span>').join('')+'</div><details><summary>'+totals+'/'+board.examined+' accounted · '+board.covered+'/'+board.watchCount+' watchlist · inspect names</summary><div class="inventory">'+buckets.map(([k,n])=>'<details><summary>'+k+' · '+n+'</summary><p>'+laneNotes[k]+'</p>'+board.inventory.filter(p=>p.lane===k).map(p=>safe(p.name)).join(' · ')+'</details>').join('')+'</div></details>';
 const capError=n=>Math.exp(n).toFixed(2)+'×';
-const band='÷'+Math.exp(-v.lo).toFixed(0)+' to ×'+Math.exp(v.hi).toFixed(0);
-const scoreLabels={size:'TVL',growth:'7d growth',age:'Tracked age',reach:'Chains',peers:'Peers',sectorSize:'Sector-relative TVL'};
+const band='÷'+Math.exp(-v.lo).toFixed(1)+' to ×'+Math.exp(v.hi).toFixed(1);
+const scoreLabels={size:'TVL',growth:'7d growth',age:'Tracked age',reach:'Chains',peers:'Peers',sectorSize:'Sector-relative TVL',sizeBend:'Above-median TVL slope',sector:'Sector',network:'First listed network'};
 byId('model').innerHTML=`<p class="selfcheck"><b>${capError(v.loss)}</b> cap error vs ${capError(v.base)} flat ·
-  <b>${Math.round(v.n*v.coverage)}/${v.n}</b> inside ${band}</p>
+  <b>${Math.round(v.n*v.coverage)}/${v.n}</b> (${pct(v.coverage)}) inside ${band}</p>
   <p class="note">80% target · reused dated cohort. Undated cross-check: ${v.undated.hits}/${v.undated.n} inside,
   ${capError(v.undated.loss)} error vs ${capError(v.undated.base)} flat.</p>
   <details><summary>Retained terms and two earlier tests</summary><p>Cap uses TVL, growth and chain count.
   The token-record proxy uses growth, age, size/sector peers and relative TVL within sector.
   Its Brier score is ${o.loss.toFixed(3)} vs ${o.base.toFixed(3)} flat. Listing dates order the tests.
   Future launch dates are unavailable. The undated check trains only on dated peers.
-  The range holds the proxy fixed and uses outer equal-tail bounds from the two earlier cohorts.</p></details>`;
+  The median-size TVL bend failed the two-fold retention rule. The range holds the proxy fixed and uses outer equal-tail bounds from the two earlier cohorts.</p></details>`;
 function foldTable(model, title, format) {
-  const stages = [{term:'Flat baseline', scores:model.baseline}, ...model.accepted];
-  const body = stages.map(stage => `<tr><td>${scoreLabels[stage.term] || stage.term}</td>
+  const stages = [{term:'Flat baseline', scores:model.baseline}, ...model.trials];
+  const body = stages.map(stage => `<tr><td>${scoreLabels[stage.term] || stage.term}${stage.kept===false?' (excluded)':''}</td>
     ${stage.scores.map(score=>'<td>'+format(score)+'</td>').join('')}</tr>`).join('');
   return `<table class="folds"><caption>${title} · lower is better</caption><thead><tr>
     <th>Added term</th><th>Earlier (${model.foldN[0]})</th><th>Later (${model.foldN[1]})</th>
@@ -73,10 +86,10 @@ function renderBoard(){
   byId('overview').classList.toggle('lens',lens);
   byId('sensitivity').hidden=!lens;
   if(lens){
-    byId('sensitivity').innerHTML='<div class="lenshead"><h2>What if the allocation halves?</h2><span>Rank 1 '+safe(highestCap.name)+' · '+highestCap.verdict+' · '+usd(highestCap.halfNet)+' at half pool</span></div><div class="stressgrid">'+selected.slice(0,3).map(r=>
+    byId('sensitivity').innerHTML='<div class="lenshead"><h2>How far can the cap fall at a 5% pool?</h2><span>Rank 1 '+safe(highestCap.name)+' · '+highestCap.verdict+' · '+usd(highestCap.halfNet)+' at half pool</span></div><div class="stressgrid">'+selected.slice(0,3).map(r=>
       '<article><small>IMPLIED RANK '+r.rank+' / '+rows.length+'</small><h3>'+safe(r.name)+'</h3>'+
-      line('5% pool · '+r.verdict,usd(r.net)+' net')+line('Pool needed for $15/hr',pct(r.farmPool))+
-      line('2.5% pool · '+r.halfVerdict,usd(r.halfNet)+' net')+'<p class="note">Break-even pool '+pct(r.breakEven)+' of cap</p></article>').join('')+'</div>';
+      line('5% pool · '+r.verdict,usd(r.net)+' net')+line('Cap needed for FARM',money(r.requiredImpliedCap))+
+      line('2.5% pool · '+r.halfVerdict,usd(r.halfNet)+' net')+'<p class="note">'+(r.capHeadroom>=0?pct(r.capHeadroom)+' cap decline to FARM hurdle':pct(-r.capHeadroom)+' cap rise needed for FARM')+'</p></article>').join('')+'</div>';
   }
   byId('boardtitle').textContent=scope==='Early'&&sort==='hourly'?'Early discoveries by wallet return':'Protocol board';
   byId('count').textContent=selected.length+' of '+rows.length+' protocols';
@@ -97,13 +110,20 @@ function traceLine(fit, kind) {
   });
   return '<p class="trace"><b>'+start+' base</b> · '+pieces.join(' · ')+(cap?'':' · bounded 1–99%')+'</p>';
 }
+function capTest(r){
+  const margin=r.capHeadroom>=0
+    ? 'The estimate can fall '+pct(r.capHeadroom)+' before the FARM hurdle fails.'
+    : 'The current estimate would need to rise '+pct(-r.capHeadroom)+' to reach FARM.';
+  return '<div class="captest"><b>'+money(r.requiredImpliedCap)+' required for FARM</b><span>'+margin+
+    ' At the low end of the peer range, '+board.farmsAtLowCap+'/'+board.farmCount+' current FARMs qualify.</span></div>';
+}
 function detail(r){
   const recomputed=Math.round(r.launch*r.odds);
-  byId('detail').innerHTML='<a class="back" href="#">← Protocol board</a><div><small>PROTOCOL FILE &nbsp; / &nbsp; RANK '+r.rank+' OF '+rows.length+'</small><h1>'+safe(r.name)+'<span>.</span></h1><p class="heroMeta">'+safe(r.category)+' · '+safe(r.chains.slice(0,4).join(' / '))+(r.chains.length>4?' +'+(r.chains.length-4):'')+' · '+(r.days===null?'Unknown listing age':r.days+' days tracked')+' · '+(r.change===null?'7d unreported':r.change.toFixed(1)+'% TVL in 7d')+'</p></div>'+
+  byId('detail').innerHTML='<a class="back" href="#">← Protocol board</a><div><small>PROTOCOL FILE &nbsp; / &nbsp; RANK '+r.rank+' OF '+rows.length+'</small><h1>'+safe(r.name)+'<span>.</span></h1><p class="heroMeta">'+safe(r.category)+' · '+money(r.tvl)+' TVL · '+r.chains.length+(r.chains.length===1?' network · ':' networks · ')+safe(r.chains.slice(0,4).join(' / '))+(r.chains.length>4?' +'+(r.chains.length-4):'')+' · '+(r.days===null?'Unknown listing age':r.days+' days tracked')+' · '+(r.change===null?'7d unreported':r.change.toFixed(1)+'% TVL in 7d')+'</p></div>'+
   '<div class="detailgrid"><div><article class="card"><h2>Valuation bridge</h2>'+line('Peer estimate if launched',money(r.launch))+traceLine(r.capFit,'cap')+line('Token-record proxy',pct(r.odds))+traceLine(r.proxyFit,'proxy')+line('Odds-adjusted implied value',money(r.implied_value_usd))+line('Peer residual range',money(r.low)+' – '+money(r.high))+ '<p class="check">'+(recomputed===r.implied_value_usd?'✓ Cap × proxy matches board.json':'Value mismatch')+'</p></article>'+
   '<article class="card"><h2>Nearest priced peers</h2>'+r.nearest.map(p=>line(safe(p.name)+' · '+safe(p.category),money(p.tvl)+' / '+money(p.cap))).join('')+'<p class="note">TVL / observed token cap. Distance uses absolute log TVL difference plus 2 for a different sector.</p></article>'+
   '<article class="card"><h2>Participation scenario</h2><div class="scenarios">'+select('deposit',[[250,'$250'],[1000,'$1k'],[5000,'$5k']],1000,'Stake')+select('drop',[[.01,'1%'],[.05,'5%'],[.1,'10%']],.05,'Drop')+select('days',[[30,'30d'],[90,'90d'],[180,'180d']],90,'Hold')+'</div><div id="scenario"></div></article></div>'+
-  '<article class="card"><h2>Field plan &nbsp;'+badge(r.verdict)+'</h2><p class="note">Default plan · $1,000 principal · 90 days · 50 active minutes · fees are allowances</p><p class="plancompare">'+safe(r.name)+' '+usd(r.net)+' net · '+safe(highestCap.name)+' (rank 1) '+usd(highestCap.net)+' · same wallet</p><ol class="plan">'+r.farm_steps.map(s=>{const [t,c,...body]=s.split(' · ');return '<li><b>'+safe(t+' / '+c)+'</b><span>'+safe(body.join(' · '))+'</span></li>';}).join('')+'</ol></article></div>';
+  '<article class="card"><h2>Field plan &nbsp;'+badge(r.verdict)+'</h2><p class="note">Default plan · $1,000 principal · 90 days · 50 active minutes · fees are allowances</p><p class="plancompare">'+safe(r.name)+' '+usd(r.net)+' net · '+safe(highestCap.name)+' (rank 1) '+usd(highestCap.net)+' · same wallet</p>'+capTest(r)+'<ol class="plan">'+r.farm_steps.map(s=>{const [t,c,...body]=s.split(' · ');return '<li><b>'+safe(t+' / '+c)+'</b><span>'+safe(body.join(' · '))+'</span></li>';}).join('')+'</ol></article></div>';
   function scenario(){
     const deposit = Number(byId('deposit').value);
     const horizon = Number(byId('days').value);
@@ -115,7 +135,7 @@ function detail(r){
       line('Fees + carry', usd(r.fees)+' + '+usd(wallet.carry)),
       line('Net after costs', usd(wallet.net)),
       line('Net per active hour', usd(wallet.hourly)+' '+badge(wallet.verdict)),
-      line('Break-even pool', pct(wallet.breakEven)),
+      line('Break-even pool / cap needed for FARM', pct(wallet.breakEven)+' / '+money(wallet.requiredImpliedCap)),
       '<p class="note">Pool follows stake / (TVL + stake). With no distribution the loss is '+
         usd(wallet.costs)+', before asset losses or slippage.</p>'
     ].join('');

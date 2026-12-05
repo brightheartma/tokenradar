@@ -6,7 +6,7 @@ export type Protocol = {
 export const recorded = (p: Protocol) => Boolean(p.symbol || p.gecko_id || p.mcap_usd !== null);
 export const age = (p: Protocol, date: string) => p.listed_at ? Math.max(0, (Date.parse(date) - Date.parse(p.listed_at)) / 86400000) : null;
 type Kind = 'value' | 'odds';
-type Term = 'size' | 'growth' | 'age' | 'sector' | 'network' | 'reach' | 'peers' | 'sectorSize';
+type Term = 'size' | 'growth' | 'age' | 'sector' | 'network' | 'reach' | 'peers' | 'sectorSize' | 'sizeBend';
 type Observation = ReturnType<typeof observe>;
 const mean = (values:number[]) => values.reduce((a,b)=>a+b,0)/values.length;
 function median(values:number[]) {
@@ -26,7 +26,15 @@ function fit(train:Observation[],terms:Term[],kind:Kind) {
   const adjustments:((x:Observation)=>number)[]=[];
   for(const term of terms){
     let adjust:(x:Observation)=>number;
-    if(term==='sectorSize'){
+    if(term==='sizeBend'){
+      // A hinge in log TVL allows the slope above median size to differ.
+      const pivot=median(train.map(row=>row.size));
+      const hinge=(row:Observation)=>Math.max(0,Math.min(2,row.size-pivot));
+      const x=train.map(hinge), center=mean(x);
+      const slope=x.reduce((sum,v,i)=>sum+(v-center)*Math.max(-2.5,Math.min(2.5,residual[i])),0)/
+        (8+x.reduce((sum,v)=>sum+(v-center)**2,0));
+      adjust=row=>slope*(hinge(row)-center);
+    }else if(term==='sectorSize'){
       const groups=new Map<string,number[]>();
       for(const row of train){
         const key=row.sector??'';
@@ -107,9 +115,13 @@ function calibrate(pool:Protocol[],kind:Kind,date:string) {
   const accepted:{term:Term, scores:number[]}[] = [];
   let best = baseline;
   const sequence:Term[] = ['size', 'growth', 'age', 'sector', 'network', 'reach', 'peers', 'sectorSize'];
+  if(kind==='value') sequence.push('sizeBend');
+  const trials:{term:Term,scores:number[],kept:boolean}[]=[];
   for (const term of sequence) {
     const candidate = scores([...terms, term]);
-    if (candidate.some((score, index) => score >= best[index])) continue;
+    const kept=candidate.every((score,index)=>score<best[index]);
+    trials.push({term,scores:candidate,kept});
+    if (!kept) continue;
     terms.push(term);
     accepted.push({ term, scores:candidate });
     best = candidate;
@@ -127,7 +139,7 @@ function calibrate(pool:Protocol[],kind:Kind,date:string) {
   const undated=all.filter(row=>!row.date);
   const undatedErrors=errors(ordered,undated,terms);
   const metrics={
-    terms,accepted,cutoff,n:test.length,loss:loss(held),base:loss(errors(dev,test,[])),
+    terms,accepted,trials,cutoff,n:test.length,loss:loss(held),base:loss(errors(dev,test,[])),
     coverage:hits(held)/test.length,lo,hi,baseline,folds:best,foldN:folds.map(f=>f.test.length),
     undated:{n:undated.length,loss:loss(undatedErrors),base:loss(errors(ordered,undated,[])),hits:hits(undatedErrors)}
   };
