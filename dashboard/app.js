@@ -1,53 +1,194 @@
 'use strict';
-const data = window.FIELD_DATA;
-const all = data.rows;
-const el = id => document.getElementById(id);
-const safe = v => String(v).replace(/[&<>"']/g, char => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[char]));
-const usd = v => '$' + Intl.NumberFormat('en-US',{notation:'compact',maximumFractionDigits:2}).format(v);
-const pct = v => v == null ? 'Unreported' : (v > 0 ? '+' : '') + v.toFixed(1) + '%';
-const metric = (key,value) => '<div><label>'+safe(key)+'</label><strong class="num">'+safe(value)+'</strong></div>';
-const count = all.filter(r=>r.watch).length;
-el('stamp').textContent='SNAPSHOT  /  '+data.as_of+' UTC';
-el('summary').innerHTML=metric('Ranked',all.length)+metric('Watchlist',count)+metric('Discovery',all.length-count);
-for(const name of ['All sectors',...new Set(all.map(r=>r.category).sort())]) el('category').add(new Option(name,name));
-function scatter(rows) {
-  const canvas=el('plot'), width=canvas.clientWidth, height=canvas.clientHeight;
-  if(!width) return;
-  const dpr=window.devicePixelRatio || 1;
-  canvas.width=width*dpr; canvas.height=height*dpr;
-  const g=canvas.getContext('2d'); g.scale(dpr,dpr);
-  const x=v=>60+(Math.log10(v)-6)*(width-78)/5;
-  const y=v=>height-23-(Math.log10(v)-4)*(height-35)/6;
-  g.font='10px monospace'; g.fillStyle='#cfdfd6'; g.strokeStyle='#436067';
-  for(const [val,label] of [[1e5,'$100K'],[1e7,'$10M'],[1e9,'$1B']]){
-    g.fillText(label,0,y(val)+3); g.beginPath();g.moveTo(51,y(val));g.lineTo(width-7,y(val));g.stroke();
+const board = window.FIELD_DATA;
+const byId = id => document.getElementById(id);
+const compact = new Intl.NumberFormat('en-US', { notation: 'compact', maximumFractionDigits: 2 });
+const dollars = value => '$' + compact.format(value);
+const changeLabel = value => value == null ? 'Unreported' : (value > 0 ? '+' : '') + value.toFixed(1) + '%';
+
+function element(tag, content, className) {
+  const node = document.createElement(tag);
+  if (content !== undefined) node.textContent = content;
+  if (className) node.className = className;
+  return node;
+}
+
+function metricCard(title, value) {
+  const wrapper = element('div');
+  wrapper.append(element('label', title), element('strong', value, 'num'));
+  return wrapper;
+}
+
+const watchCount = board.rows.filter(row => row.watch).length;
+byId('stamp').textContent = 'SNAPSHOT  /  ' + board.as_of + ' UTC';
+byId('summary').replaceChildren(
+  metricCard('Ranked', board.rows.length),
+  metricCard('Watchlist', watchCount),
+  metricCard('Discovery', board.rows.length - watchCount)
+);
+const categories = Array.from(new Set(board.rows.map(row => row.category))).sort();
+for (const item of ['All sectors', ...categories]) byId('category').add(new Option(item, item));
+
+function matchedRows() {
+  const words = byId('query').value.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const category = byId('category').value;
+  const scope = byId('scope').value;
+  const matches = board.rows.filter(row => {
+    if (category !== 'All sectors' && row.category !== category) return false;
+    if (scope === 'Watchlist' && !row.watch) return false;
+    if (scope === 'Discovery' && row.watch) return false;
+    const fields = [row.name, row.slug, row.category, ...row.chains].join(' ').toLowerCase();
+    return words.every(word => fields.includes(word));
+  });
+  const sortMode = byId('order').selectedIndex;
+  if (sortMode === 1) matches.sort((a, b) => b.tvl - a.tvl);
+  if (sortMode === 2) matches.sort((a, b) => (b.change ?? -Infinity) - (a.change ?? -Infinity));
+  if (sortMode === 3) matches.sort((a, b) => a.name.localeCompare(b.name, 'en'));
+  return matches;
+}
+
+function tableRow(row) {
+  const tr = element('tr');
+  const subject = element('td');
+  const link = element('a', row.name);
+  link.href = '#' + encodeURIComponent(row.slug);
+  const segment = row.watch ? 'Watchlist' : 'Discovery';
+  subject.append(link, element('small', (row.chains[0] || 'Unreported') + ' · ' + segment));
+  const valueCell = element('td');
+  valueCell.append(element('b', dollars(row.implied_value_usd)));
+  tr.append(
+    element('td', String(row.rank).padStart(3, '0')),
+    subject, element('td', row.category), element('td', dollars(row.tvl)),
+    element('td', changeLabel(row.change), row.change < 0 ? 'down' : 'up'),
+    valueCell, element('td', '↗')
+  );
+  return tr;
+}
+
+// Keep scale fixed across filters so that points stay comparable after narrowing the table.
+function logAxis(values, start, end) {
+  const low = Math.floor(Math.log10(Math.min(...values)));
+  const high = Math.max(low + 1, Math.ceil(Math.log10(Math.max(...values))));
+  const at = power => start + (power - low) / (high - low) * (end - start);
+  const ticks = Array.from({ length: high - low + 1 }, (_, i) => low + i);
+  return { at, ticks };
+}
+
+function drawMap(rows) {
+  const canvas = byId('plot');
+  const width = canvas.clientWidth;
+  const height = canvas.clientHeight;
+  if (!width || !height) return;
+  const scale = window.devicePixelRatio || 1;
+  canvas.width = Math.round(width * scale);
+  canvas.height = Math.round(height * scale);
+  const ctx = canvas.getContext('2d');
+  ctx.scale(scale, scale);
+  const x = logAxis(board.rows.map(row => row.tvl), 55, width - 30);
+  const y = logAxis(board.rows.map(row => row.implied_value_usd), height - 30, 12);
+  ctx.font = '10px monospace';
+  ctx.fillStyle = '#cfdfd6';
+  ctx.strokeStyle = '#436067';
+  for (const power of y.ticks) {
+    const top = y.at(power);
+    ctx.fillText(dollars(10 ** power), 0, top + 3);
+    ctx.beginPath();
+    ctx.moveTo(48, top);
+    ctx.lineTo(width - 15, top);
+    ctx.stroke();
   }
-  for(const [val,label] of [[1e7,'$10M'],[1e8,'$100M'],[1e9,'$1B'],[1e10,'$10B TVL']])g.fillText(label,x(val)-14,height-4);
-  for(const r of rows){g.fillStyle=r.watch?'#c7ed92':'#8ebcc0';g.beginPath();g.arc(x(r.tvl),y(r.implied_value_usd),r.watch?3.8:2.8,0,Math.PI*2);g.fill();}
+  ctx.textAlign = 'center';
+  for (const power of x.ticks) ctx.fillText(dollars(10 ** power), x.at(power), height - 8);
+  for (const row of rows) {
+    ctx.fillStyle = row.watch ? '#c7ed92' : '#8ebcc0';
+    ctx.beginPath();
+    ctx.arc(x.at(Math.log10(row.tvl)), y.at(Math.log10(row.implied_value_usd)), row.watch ? 4 : 3, 0, 2 * Math.PI);
+    ctx.fill();
+  }
+  canvas.setAttribute('aria-label', 'TVL on horizontal axis and implied value on vertical axis for ' + rows.length + ' matching protocols');
 }
+
 function directory() {
-  const query=el('query').value.trim().toLowerCase(),cat=el('category').value,scope=el('scope').value;
-  const rows=all.filter(r=>(cat==='All sectors'||cat===r.category)&&(scope==='All protocols'||r.watch===(scope==='Watchlist'))&&(r.name+' '+r.slug+' '+r.chains.join(' ')).toLowerCase().includes(query));
-  const order=el('order').selectedIndex;
-  if(order===1)rows.sort((a,b)=>b.tvl-a.tvl);
-  if(order===2)rows.sort((a,b)=>(b.change??-Infinity)-(a.change??-Infinity));
-  if(order===3)rows.sort((a,b)=>a.name.localeCompare(b.name));
-  el('matches').textContent=rows.length+' of '+all.length+' protocols  /  '+scope+'  /  '+cat;
-  el('list').innerHTML=rows.map(r=>'<tr><td>'+String(r.rank).padStart(3,'0')+'</td><td><a href="#'+encodeURIComponent(r.slug)+'">'+safe(r.name)+'</a><small>'+safe(r.chains[0]||'Unreported')+' · '+(r.watch?'Watchlist':'Discovery')+'</small></td><td>'+safe(r.category)+'</td><td>'+usd(r.tvl)+'</td><td class="'+(r.change<0?'down':'up')+'">'+pct(r.change)+'</td><td><b>'+usd(r.implied_value_usd)+'</b></td><td>↗</td></tr>').join('')||'<tr><td colspan="7" class="empty">No matching protocols. Adjust a filter or search term.</td></tr>';
-  scatter(rows);
+  const rows = matchedRows();
+  const body = byId('list');
+  body.replaceChildren(...rows.map(tableRow));
+  if (!rows.length) {
+    const empty = element('td', 'No matching protocols. Adjust a filter or search term.', 'empty');
+    empty.colSpan = 7;
+    body.insertRow().append(empty);
+  }
+  byId('matches').textContent = [rows.length + ' of ' + board.rows.length + ' protocols', byId('scope').value, byId('category').value].join('  /  ');
+  drawMap(rows);
 }
+
+function article(section, heading) {
+  const paper = element('article', undefined, 'paper');
+  paper.append(element('label', section), element('h2', heading));
+  return paper;
+}
+
+function valuation(row) {
+  const paper = article('VALUATION', 'How the estimate works');
+  const ledger = element('div', undefined, 'ledger');
+  const factors = [
+    ['Sector comparables', row.peers + ' / ' + board.peers + ' total'],
+    ['Blended market cap / TVL', row.multiple.toFixed(3) + '×'],
+    ['7-day growth adjustment', row.growth.toFixed(3) + '×'],
+    ['Tracking history adjustment', row.history.toFixed(3) + '×'],
+    ['Peer quartile scenarios', dollars(row.low_usd) + ' – ' + dollars(row.high_usd)]
+  ];
+  for (const [key, value] of factors) {
+    const line = element('div');
+    line.append(element('span', key), element('b', value));
+    ledger.append(line);
+  }
+  const support = row.peers
+    ? 'Sector multiples are blended with the full market using eight prior observations.'
+    : 'No priced peers in this sector. This estimate uses the full market.';
+  paper.append(ledger, element('p', support + ' TVL × median multiple × both adjustments gives the central estimate. The range substitutes the peer quartiles.', 'note'));
+  return paper;
+}
+
+function detail(row) {
+  const section = byId('detail');
+  const back = element('a', '← Protocol directory', 'back');
+  back.href = '#';
+  const segment = row.watch ? 'WATCHLIST' : 'DISCOVERY';
+  const kicker = element('div', 'FIELD NOTE / RANK ' + row.rank + ' / ' + segment, 'kicker');
+  const chainNames = row.chains.join(' / ') || 'Unreported chain';
+  const facts = element('div', undefined, 'facts');
+  facts.append(
+    metricCard('Implied market cap', dollars(row.implied_value_usd)),
+    metricCard('Locked value', dollars(row.tvl)),
+    metricCard('TVL · 7 days', changeLabel(row.change)),
+    metricCard('Tracking history', row.days == null ? 'Unknown' : row.days + ' days')
+  );
+  const plan = article('PARTICIPATION', 'Field plan');
+  const steps = element('ol');
+  for (const step of row.farm_steps) steps.append(element('li', step));
+  plan.append(steps);
+  const columns = element('div', undefined, 'detailgrid');
+  columns.append(plan, valuation(row));
+  section.replaceChildren(
+    back, kicker, element('h1', row.name),
+    element('p', row.category + '　·　' + chainNames),
+    facts, columns,
+    element('p', 'The sealed snapshot records no token here. Values are conditional on a launch. Participation terms and rewards are unverified.', 'note')
+  );
+}
+
 function route() {
-  const r=all.find(item=>'#'+encodeURIComponent(item.slug)===location.hash);
-  el('detail').hidden=!r;el('overview').hidden=!!r;
-  if(!r){directory();return;}
-  const line=(key,value)=>'<div><span>'+key+'</span><b>'+value+'</b></div>';
-  const range = usd(r.low_usd)+' – '+usd(r.high_usd);
-  const ledger=line('Peer quartile scenarios',range)+line('Sector comparables',r.peers+' / '+data.peers+' total')+line('Blended market cap / TVL',r.multiple.toFixed(3)+'×')+line('7-day growth adjustment',r.growth.toFixed(3)+'×')+line('Tracking history adjustment',r.history.toFixed(3)+'×');
-  el('detail').innerHTML='<a class="back" href="#">← Protocol directory</a><div class="kicker">FIELD NOTE / RANK '+r.rank+' / '+(r.watch?'WATCHLIST':'DISCOVERY')+'</div><h1>'+safe(r.name)+'</h1><p>'+safe(r.category)+'　·　'+safe(r.chains.join(' / ')||'Unreported chain')+'</p><div class="facts">'+metric('Implied market cap',usd(r.implied_value_usd))+metric('Locked value',usd(r.tvl))+metric('TVL · 7 days',pct(r.change))+metric('Tracking history',r.days==null?'Unknown':r.days+' days')+'</div><div class="detailgrid"><article class="paper"><label>PARTICIPATION</label><h2>Field plan</h2><ol>'+r.farm_steps.map(step=>'<li>'+safe(step)+'</li>').join('')+'</ol></article><article class="paper"><label>VALUATION</label><h2>How the estimate works</h2><div class="ledger">'+ledger+'</div><p class="note">The central estimate multiplies TVL by the blended median multiple and both adjustments. The range uses peer quartiles with the same adjustments. Sector estimates borrow eight observations’ weight from the full market.</p><p class="note" style="margin-top:12px">The range measures dispersion among peers. The snapshot records no token for this protocol. This estimates market cap if one launched under these conditions. Participation terms and rewards are unverified.</p></article></div>';
-  window.scrollTo(0,0);
+  const row = board.rows.find(candidate => '#' + encodeURIComponent(candidate.slug) === location.hash);
+  byId('overview').hidden = Boolean(row);
+  byId('detail').hidden = !row;
+  if (row) detail(row);
+  else directory();
+  window.scrollTo(0, 0);
 }
-for(const id of ['category','scope','order'])el(id).addEventListener('change',directory);
-el('query').addEventListener('input',directory);
-window.addEventListener('resize',()=>{if(!el('overview').hidden)directory();});
-window.addEventListener('hashchange',route);
+
+for (const id of ['scope', 'category', 'order']) byId(id).addEventListener('change', directory);
+byId('query').addEventListener('input', directory);
+window.addEventListener('resize', () => {
+  if (!byId('overview').hidden) drawMap(matchedRows());
+});
+window.addEventListener('hashchange', route);
 route();
