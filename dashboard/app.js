@@ -39,6 +39,15 @@ const laneNotes={
   Unresolved:'Above the watchlist floor without a qualifying watchlist record. Parent IDs are unavailable.'
 };
 byId('ledger').innerHTML='<div class="bar">'+buckets.map(([,n],i)=>'<i style="width:'+n/totals*100+'%;background:'+colors[i]+'"></i>').join('')+'</div><div class="ledgerkey">'+buckets.map(([k,n],i)=>'<span><i class="dot" style="background:'+colors[i]+'"></i>'+k+' '+n+'</span>').join('')+'</div><details><summary>'+totals+'/'+board.examined+' accounted · '+board.covered+'/'+board.watchCount+' watchlist · inspect names</summary><div class="inventory">'+buckets.map(([k,n])=>'<details><summary>'+k+' · '+n+'</summary><p>'+laneNotes[k]+'</p>'+board.inventory.filter(p=>p.lane===k).map(p=>safe(p.name)).join(' · ')+'</details>').join('')+'</div></details>';
+const pendingExample = board.review.find(row => row.atFloor && row.lane === 'Unresolved');
+if (pendingExample) {
+  const note = document.createElement('p');
+  note.className = 'note';
+  note.id = 'ledger-example';
+  note.textContent = 'Under review · ' + pendingExample.name + ' (' + money(pendingExample.tvl) + ' TVL) · Off watchlist above ' +
+    money(board.reviewFloor) + '. Parent implied, own token unverified.';
+  byId('ledger').append(note);
+}
 const capError=n=>Math.exp(n).toFixed(2)+'×';
 const band='÷'+Math.exp(-v.lo).toFixed(0)+' to ×'+Math.exp(v.hi).toFixed(0);
 const scoreLabels={size:'TVL',growth:'7d growth',age:'Tracked age',reach:'Chains',peers:'Peers',sectorSize:'Sector-relative TVL'};
@@ -62,28 +71,80 @@ function foldTable(model, title, format) {
 byId('model').querySelector('details').insertAdjacentHTML('beforeend',
   foldTable(v, 'Cap error', n=>Math.exp(n).toFixed(3)+'×') +
   foldTable(o, 'Token-record Brier', n=>n.toFixed(4)));
-const scopes=['All','Farm','Watchlist','Early'];
+const reviewRows = board.review;
+const reviewScope = 'Needs review';
+const scopes = ['All','Farm','Watchlist','Early',reviewScope];
+const matchesSearch = (r, query) => [r.name,r.slug,r.category,...r.chains].join(' ').toLowerCase().includes(query);
+function reviewCard(r) {
+  const reason = r.atFloor
+    ? 'Passes the published name and category checks and meets the '+money(board.reviewFloor)+' floor, but is absent from the official watchlist. The rules imply a parent record. The snapshot omits its identity. An independent token launch is unverified.'
+    : 'Below the '+money(board.reviewFloor)+' watchlist floor. '+r.trigger+' Independent token ownership needs verification.';
+  return `<article class="review-card"><div class="review-protocol"><h3>${safe(r.name)}</h3>
+    <p>${safe(r.category)} · ${safe(r.chains.join(' / '))}</p><b>${money(r.tvl)} TVL</b></div>
+    <div><small>WHY OUTSIDE THE RANKING</small><p>${safe(reason)}</p>
+    ${r.atFloor && r.trigger ? '<p>'+safe(r.trigger)+'</p>' : ''}</div>
+    <div><small>TOKEN RECORD</small><p>Symbol and token ID both absent.</p>
+    <p class="review-policy">Valuation and farm verdict withheld.</p></div></article>`;
+}
+function renderReview(query, rankedCount) {
+  const reviewOnly = scope === reviewScope;
+  const results = (reviewOnly || (scope === 'All' && query))
+    ? reviewRows.filter(r => matchesSearch(r,query)) : [];
+  const panel = byId('review');
+  byId('overview').classList.toggle('review-only',reviewOnly);
+  // Keep ranked matches first when a broad search returns both kinds of record.
+  if (scope === 'All' && rankedCount) byId('ranked-table').after(panel);
+  else byId('ranked-table').before(panel);
+  panel.hidden = !reviewOnly && !results.length;
+  byId('ranked-table').hidden = reviewOnly || (!!results.length && !rankedCount);
+  byId('sort').hidden = reviewOnly;
+  if (panel.hidden) return;
+  if (reviewOnly) byId('boardtitle').textContent = 'Review queue';
+  panel.innerHTML = `<div class="review-head"><h2 id="review-title">Pending verification</h2>
+    <span>By TVL · ${reviewRows.filter(r=>r.atFloor).length} at or above ${money(board.reviewFloor)} · ${reviewRows.filter(r=>!r.atFloor).length} below</span></div>`+
+    (results.length ? results.map(reviewCard).join('') : '<p class="review-empty">No review records match this search.</p>');
+  byId('count').textContent = reviewOnly ? results.length+' of '+reviewRows.length+' review records' :
+    rankedCount+' ranked · '+results.length+' pending verification';
+}
+function poolComparison(projects) {
+  if (!projects.length) return '<h2>Pool comparison</h2><p>No matching early projects.</p>';
+  const positive = projects.filter(r => r.halfNet > 0).length;
+  const farms = projects.filter(r => r.halfVerdict === 'FARM').length;
+  const count = projects.length;
+  const positiveText = count === 3 && positive === 3 ? 'all three have positive net earnings' :
+    positive + ' of ' + count + ' have positive net earnings';
+  const farmText = farms === 0 ? 'No project meets' : farms + ' of ' + count + ' projects meet';
+  const signedNet = n => (n > 0 ? '+' : '') + usd(n);
+  const base = projects.map(r => safe(r.name) + ' <b>' + signedNet(r.net) + '</b>').join(' <span>·</span> ');
+  return `<h2>When the distribution pool halves</h2>
+    <p class="pool-base"><strong>5% pool · original net</strong> ${base}</p>
+    <section class="half-results"><h3>2.5% pool · after fees and carry</h3>
+    <p>At the smaller pool, ${positiveText}. <strong>${farmText} the $15 per active hour FARM threshold.</strong></p>
+    <div class="scroll"><table class="pool-comparison" aria-label="Results at the smaller 2.5% pool">
+    <thead><tr><th scope="col">Early project</th><th scope="col">Net at 2.5%</th><th scope="col">Verdict at 2.5%</th><th scope="col">Net / active hour</th><th scope="col">Qualifies for FARM?</th></tr></thead>
+    <tbody>${projects.map(r => `<tr><th scope="row">${safe(r.name)}</th><td><b>${signedNet(r.halfNet)}</b></td>
+      <td>${badge(r.halfVerdict)}</td><td>${usd(r.halfNet / r.hours)}/hr</td>
+      <td>${r.halfVerdict === 'FARM' ? 'Yes' : 'No'}</td></tr>`).join('')}</tbody>
+    </table></div></section><p class="pool-foot">$1,000 for 90 days · Rank 1 ${safe(highestCap.name)} returns ${usd(highestCap.halfNet)} at the half pool (${highestCap.halfVerdict}).</p>`;
+}
 let scope='All';
 function renderBoard(){
   const q=byId('search').value.trim().toLowerCase(), sort=byId('sort').value;
   const selected=rows.filter(r=>(scope==='All'||scope==='Farm'&&r.verdict==='FARM'||scope==='Watchlist'&&r.watch||scope==='Early'&&!r.watch) &&
-    [r.name,r.category,...r.chains].join(' ').toLowerCase().includes(q));
+    matchesSearch(r,q));
   selected.sort((a,b)=>sort==='rank'?a.rank-b.rank:b[sort]-a[sort]||a.rank-b.rank);
   const lens=scope==='Early'&&sort==='hourly';
   byId('overview').classList.toggle('lens',lens);
   byId('sensitivity').hidden=!lens;
-  if(lens){
-    byId('sensitivity').innerHTML='<div class="lenshead"><h2>What if the allocation halves?</h2><span>Rank 1 '+safe(highestCap.name)+' · '+highestCap.verdict+' · '+usd(highestCap.halfNet)+' at half pool</span></div><div class="stressgrid">'+selected.slice(0,3).map(r=>
-      '<article><small>IMPLIED RANK '+r.rank+' / '+rows.length+'</small><h3>'+safe(r.name)+'</h3>'+
-      line('5% pool · '+r.verdict,usd(r.net)+' net')+line('Pool needed for $15/hr',pct(r.farmPool))+
-      line('2.5% pool · '+r.halfVerdict,usd(r.halfNet)+' net')+'<p class="note">Break-even pool '+pct(r.breakEven)+' of cap</p></article>').join('')+'</div>';
-  }
-  byId('boardtitle').textContent=scope==='Early'&&sort==='hourly'?'Early discoveries by wallet return':'Protocol board';
+  if (lens) byId('sensitivity').innerHTML = poolComparison(selected.slice(0,3));
+  byId('boardtitle').textContent=lens?'Early discoveries by wallet return · 5% base pool':'Protocol board';
   byId('count').textContent=selected.length+' of '+rows.length+' protocols';
-  byId('filters').innerHTML=scopes.map(s=>'<button aria-pressed="'+(s===scope)+'">'+s+'</button>').join('');
+  byId('filters').innerHTML=scopes.map(s=>'<button data-scope="'+s+'" aria-pressed="'+(s===scope)+'">'+
+    (s===reviewScope ? s+' · '+reviewRows.length : s)+'</button>').join('');
   byId('list').innerHTML=selected.map(r=>'<tr><td>'+r.rank+'</td><td><a href="#'+encodeURIComponent(r.slug)+'"><b>'+safe(r.name)+' ↗</b></a><small>'+safe(r.category)+' · '+(r.watch?'Watchlist':'Early')+'</small></td><td>'+money(r.tvl)+'<small>'+signed(r.change)+'</small></td><td>'+pct(r.odds)+'<small>'+(r.days===null?'age unknown':r.days+' days')+'</small></td><td>'+money(r.launch)+'</td><td><b>'+money(r.implied_value_usd)+'</b><small>'+money(r.low)+'–'+money(r.high)+'</small></td><td>'+badge(r.verdict)+'</td><td>'+usd(r.gross)+'<small>cost '+usd(costs(r))+'</small></td><td class="'+(r.net>=0?'pos':'neg')+'">'+usd(r.hourly)+'</td></tr>').join('')||'<tr><td colspan="9">No matching protocols.</td></tr>';
+  renderReview(q,selected.length);
 }
-byId('filters').onclick=e=>{if(e.target.tagName==='BUTTON'){scope=e.target.textContent;renderBoard();}};
+byId('filters').onclick=e=>{if(e.target.tagName==='BUTTON'){scope=e.target.dataset.scope;renderBoard();}};
 byId('search').oninput=byId('sort').onchange=renderBoard;
 function select(id,options,current,label){
   return '<label>'+label+' <select id="'+id+'">'+options.map(([n,s])=>'<option value="'+n+'" '+(n===current?'selected':'')+'>'+s+'</option>').join('')+'</select></label>';

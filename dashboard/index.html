@@ -15,5 +15,6 @@
 <div class="tools">
 <nav aria-label="Board filter" id="filters"></nav><input id="search" aria-label="Search protocols" placeholder="Search name, sector, chain…">
 <select id="sort" aria-label="Sort the board"><option value="rank">Implied value ↓</option><option value="hourly">Net / hour ↓</option><option value="odds">Token proxy ↓</option><option value="tvl">TVL ↓</option></select></div>
-<div class="scroll"><table aria-labelledby="boardtitle"><thead><tr><th>Rank</th><th>Protocol / sector</th><th>TVL / 7 days</th><th>Proxy / age</th><th>If launched</th><th>Implied cap</th><th>Wallet verdict</th><th>Gross / cost</th><th>Net / hr</th></tr></thead><tbody id="list"></tbody></table></div></section>
+<section id="review" aria-labelledby="review-title" hidden></section>
+<div class="scroll" id="ranked-table"><table aria-labelledby="boardtitle"><thead><tr><th>Rank</th><th>Protocol / sector</th><th>TVL / 7 days</th><th>Proxy / age</th><th>If launched</th><th>Implied cap</th><th>Wallet verdict</th><th>Gross / cost</th><th>Net / hr</th></tr></thead><tbody id="list"></tbody></table></div></section>
 <section id="detail" hidden></section></main><script src="../data.js"></script><script src="wallet.js"></script><script src="app.js"></script></body></html>

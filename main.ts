@@ -70,6 +70,28 @@ function priceCandidate(p: Protocol) {
   };
 }
 
+// Mirror the watchlist's published name and category rules for review discovery.
+const houseProducts = new Set(['Bridge','Canonical Bridge','Liquid Staking','Liquid Restaking','Restaked BTC','CEX']);
+const houseName = /\s(?:v\d+(?:\.\d+)?|\d+\.\d+)$|\b(?:wrapped|staked|staking)\b|^(?:Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)/i;
+function reviewEntry(p: Protocol, lane: string) {
+  if (lane === 'Ranked' || p.symbol !== null || p.gecko_id !== null ||
+      houseProducts.has(p.category ?? '') || houseName.test(p.name)) return [];
+  const atFloor = p.tvl_usd >= snapshot.floor_usd;
+  let trigger = '';
+  if (lane === 'Products') {
+    trigger = (productCategory.test(p.category ?? '') || secondaryProduct.test(p.category ?? ''))
+      ? 'Product category screen matched “' + p.category + '”.'
+      : 'Product name screen matched “' + p.name.match(productName)?.[0] + '”.';
+  } else if (lane === 'Related') {
+    const key = familyKeys(p).find(k => recordedFamilies.has(k));
+    trigger = key ? 'Family-name screen matched “' + key + '” in a token-bearing record.'
+      : 'Related-product name screen matched “' + p.slug.match(relatedName)?.[0] + '”.';
+  }
+  return [{slug:p.slug, name:p.name, category:p.category ?? 'Other', chains:p.chains,
+    tvl:p.tvl_usd, atFloor, lane, trigger}];
+}
+const review = snapshot.protocols.flatMap(p => reviewEntry(p, classify(p)))
+  .sort((a,b) => b.tvl - a.tvl || a.slug.localeCompare(b.slug));
 const candidates: Protocol[] = [];
 const inventory = snapshot.protocols.map(protocol => {
   const lane = classify(protocol);
@@ -88,7 +110,7 @@ if (covered !== watch.size || excludedOnBoard || candidates.some(recorded)) {
 const board = {
   as_of:snapshot.as_of, examined:inventory.length, inventory, ledger, covered,
   watchCount:watch.size, excludedOnBoard, priced:model.priced.length, oddsN:pool.length,
-  value:model.value.metrics, odds:model.odds.metrics, rows
+  value:model.value.metrics, odds:model.odds.metrics, rows, review, reviewFloor:snapshot.floor_usd
 };
 mkdirSync(out,{recursive:true});
 writeFileSync(join(out,'board.json'),JSON.stringify(board)+'\n');
