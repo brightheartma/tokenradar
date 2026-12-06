@@ -100,6 +100,11 @@ function calibrate(pool:Protocol[],kind:Kind,date:string) {
   }
   const loss = (misses:number[]) => mean(misses.map(miss =>
     kind === 'value' ? Math.abs(miss) : miss * miss));
+  // House-style baseline: one fixed cap/TVL multiple (the training median), no other terms.
+  const multiple = (training:Observation[], evaluation:Observation[]) => {
+    const k = median(training.map(row => row.y - row.size * Math.LN10));
+    return loss(evaluation.map(row => row.y - row.size * Math.LN10 - k));
+  };
   const scores = (terms:Term[]) => folds.map(fold =>
     loss(errors(fold.train, fold.test, terms)));
   const baseline = scores([]);
@@ -129,7 +134,11 @@ function calibrate(pool:Protocol[],kind:Kind,date:string) {
   const metrics={
     terms,accepted,cutoff,n:test.length,loss:loss(held),base:loss(errors(dev,test,[])),
     coverage:hits(held)/test.length,lo,hi,baseline,folds:best,foldN:folds.map(f=>f.test.length),
-    undated:{n:undated.length,loss:loss(undatedErrors),base:loss(errors(ordered,undated,[])),hits:hits(undatedErrors)}
+    undated:{n:undated.length,loss:loss(undatedErrors),base:loss(errors(ordered,undated,[])),hits:hits(undatedErrors)},
+    multiple:kind==='value'?{
+      held:multiple(dev,test), undated:multiple(ordered,undated),
+      folds:folds.map(f=>multiple(f.train,f.test))
+    }:null
   };
   return {
     metrics,lo,hi,
@@ -139,5 +148,9 @@ function calibrate(pool:Protocol[],kind:Kind,date:string) {
 }
 export function models(pool:Protocol[],date:string) {
   const priced=pool.filter(p=>p.mcap_usd!==null && p.mcap_usd>0);
-  return {priced,value:calibrate(priced,'value',date),odds:calibrate(pool,'odds',date)};
+  const value=calibrate(priced,'value',date), odds=calibrate(pool,'odds',date);
+  const obs=priced.map(p=>observe(p,date,'value'));
+  // Leave-one-out estimate for each priced peer so detail views show out-of-sample peer accuracy.
+  const peerLoo=new Map(priced.map((p,i)=>[p.slug,Math.round(Math.exp(fit(obs.filter((_,j)=>j!==i),value.metrics.terms,'value')(obs[i])))]));
+  return {priced,peerLoo,value,odds};
 }

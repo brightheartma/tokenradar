@@ -56,7 +56,8 @@ function priceCandidate(p: Protocol) {
   const nearest = model.priced.map(peer => {
     const sizeGap = Math.abs(Math.log(peer.tvl_usd / p.tvl_usd));
     const distance = sizeGap + (p.category === peer.category ? 0 : 2);
-    return { name:peer.name, category:peer.category, cap:peer.mcap_usd, tvl:peer.tvl_usd, distance };
+    const loo = model.peerLoo.get(peer.slug)!;
+    return { name:peer.name, category:peer.category, cap:peer.mcap_usd, tvl:peer.tvl_usd, loo, distance };
   }).sort((a, b) => a.distance - b.distance).slice(0, 3);
 
   return {
@@ -70,13 +71,33 @@ function priceCandidate(p: Protocol) {
   };
 }
 
+// Plain-language reason for every set-aside protocol, shown in the ledger and the screened list.
+function reason(protocol:Protocol, lane:string) {
+  const c = protocol.category ?? '', n = protocol.name;
+  if (lane === 'Products') {
+    if (/^cex$/i.test(c) || /^(binance|coinbase|bybit|kraken|bitget|okx|bitfinex|gemini)\b/i.test(n) && /cex/i.test(c)) return 'Exchange custody, not a protocol launch';
+    if (/\bwrapped\b/i.test(n) || /bitcoin|btc/i.test(n) && /bridge/i.test(c)) return 'Wrapped asset of a live coin';
+    if (/staking|staked|restak/i.test(c + ' ' + n)) return 'Staking receipt of a live token';
+    if (/bridge/i.test(c)) return 'Bridge for tokens that already trade';
+    return 'Wrapper or custodial product';
+  }
+  if (lane === 'Recorded') return 'Token already trades' + (protocol.symbol ? ' (' + protocol.symbol + ')' : '');
+  if (lane === 'Related') return 'Version, vault or family of a live token';
+  if (lane === 'Unresolved') return 'Above floor, off watchlist, parent unknown';
+  return 'Ranked: no token recorded';
+}
 const candidates: Protocol[] = [];
 const inventory = snapshot.protocols.map(protocol => {
   const lane = classify(protocol);
   ledger[lane]++;
   if (lane === 'Ranked') candidates.push(protocol);
-  return { slug:protocol.slug, name:protocol.name, lane };
+  return { slug:protocol.slug, name:protocol.name, lane, tvl:Math.round(protocol.tvl_usd), why:reason(protocol, lane) };
 });
+// The traps a TVL-times-multiple board ranks at the top: non-CEX protocols with no token record that are still not launches.
+const traps = inventory
+  .filter((row, i) => row.lane !== 'Ranked' && row.lane !== 'Recorded' && !recorded(snapshot.protocols[i]) &&
+    !/^cex$/i.test(snapshot.protocols[i].category ?? ''))
+  .sort((a, b) => b.tvl - a.tvl || a.slug.localeCompare(b.slug)).slice(0, 6);
 const rows = candidates.map(priceCandidate)
   .sort((a, b) => b.implied_value_usd - a.implied_value_usd || a.slug.localeCompare(b.slug))
   .map((row, index) => ({ ...row, rank:index + 1 }));
@@ -86,7 +107,7 @@ if (covered !== watch.size || excludedOnBoard || candidates.some(recorded)) {
   throw Error('Universe classification failed the watchlist or token exclusion check');
 }
 const board = {
-  as_of:snapshot.as_of, examined:inventory.length, inventory, ledger, covered,
+  as_of:snapshot.as_of, examined:inventory.length, inventory, traps, ledger, covered,
   watchCount:watch.size, excludedOnBoard, priced:model.priced.length, oddsN:pool.length,
   value:model.value.metrics, odds:model.odds.metrics, rows
 };
