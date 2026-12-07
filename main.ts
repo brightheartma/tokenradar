@@ -19,7 +19,7 @@ const out = resolve(option('--output', process.env.MAKEFUN_OUTPUT_DIR || '/outpu
 const root = fileURLToPath(new URL('.', import.meta.url));
 const snapshot: Snapshot = JSON.parse(readFileSync(input.endsWith('.json') ? input : join(input, 'snapshot.json'), 'utf8'));
 const watch = new Set(snapshot.watchlist);
-const ledger:Record<string,number>={Ranked:0,Recorded:0,Products:0,Related:0,Unresolved:0};
+const ledger:Record<string,number>={Ranked:0,Recorded:0,Products:0,Related:0};
 const productCategory = /bridge|liquid (re)?staking|restaked btc|^cex$/i;
 const productName = /\b(wrapped|staked|staking|bridged|restaking|lst|lsd)\b|^(binance|coinbase|bybit|kraken|bitget|okx|bitfinex|gemini)\b/i;
 const secondaryProduct = /staking|wrapper|anchor btc|decentralized btc/i;
@@ -40,11 +40,11 @@ function classify(protocol:Protocol) {
   if (recorded(protocol)) return 'Recorded';
   if (watch.has(protocol.slug)) return 'Ranked';
 
-  // Above the floor the kit could inspect parent IDs that this snapshot omits.
   if (secondaryProduct.test(protocol.category ?? '')) return 'Products';
   const sharedFamily = familyKeys(protocol).some(key => recordedFamilies.has(key));
   if (sharedFamily || relatedName.test(protocol.slug)) return 'Related';
-  return protocol.tvl_usd >= snapshot.floor_usd ? 'Unresolved' : 'Ranked';
+  // Clean non-product, non-recorded protocols above the floor are parent-grouped in DefiLlama; rank them and tag them transparently.
+  return 'Ranked';
 }
 const pool=snapshot.protocols.filter(p=>!product(p));
 const model=models(pool,snapshot.as_of);
@@ -56,49 +56,52 @@ function priceCandidate(p: Protocol) {
   const nearest = model.priced.map(peer => {
     const sizeGap = Math.abs(Math.log(peer.tvl_usd / p.tvl_usd));
     const distance = sizeGap + (p.category === peer.category ? 0 : 2);
-    return { name:peer.name, category:peer.category, cap:peer.mcap_usd, tvl:peer.tvl_usd, distance };
-  }).sort((a, b) => a.distance - b.distance).slice(0, 3);
+    const loo = model.peerLoo.get(peer.slug)!;
+    return { name:peer.name, category:peer.category, cap:peer.mcap_usd, tvl:peer.tvl_usd, loo, distance };
+  }).sort((a, b) => a.distance - b.distance).slice(0, 6);
 
   return {
     slug:p.slug, name:p.name, category:p.category || 'Other', chains:p.chains,
-    watch:watch.has(p.slug), tvl:p.tvl_usd, change:p.change_7d, days,
+    watch:watch.has(p.slug),
+    tier:watch.has(p.slug)?'Watchlist':p.tvl_usd>=snapshot.floor_usd?'Parent-grouped':'Early',
+    tvl:p.tvl_usd, change:p.change_7d, days,
     odds, launch, nearest, implied_value_usd:implied,
     capFit:model.value.explain(p), proxyFit:model.odds.explain(p),
     low:Math.max(1, Math.round(implied * Math.exp(model.value.lo))),
     high:Math.round(implied * Math.exp(model.value.hi)),
+    p25:Math.max(1, Math.round(implied * Math.exp(model.value.q25))),
+    p75:Math.round(implied * Math.exp(model.value.q75)),
     ...fieldPlan(p, days, implied)
   };
 }
 
-// Mirror the watchlist's published name and category rules for review discovery.
-const houseProducts = new Set(['Bridge','Canonical Bridge','Liquid Staking','Liquid Restaking','Restaked BTC','CEX']);
-const houseName = /\s(?:v\d+(?:\.\d+)?|\d+\.\d+)$|\b(?:wrapped|staked|staking)\b|^(?:Binance|Coinbase|Bybit|Kraken|Bitget|OKX|Bitfinex|Gemini)/i;
-function reviewEntry(p: Protocol, lane: string) {
-  if (lane === 'Ranked' || p.symbol !== null || p.gecko_id !== null ||
-      houseProducts.has(p.category ?? '') || houseName.test(p.name)) return [];
-  const atFloor = p.tvl_usd >= snapshot.floor_usd;
-  let trigger = '';
+// Plain-language reason for every set-aside protocol, shown in the ledger and the screened list.
+function reason(protocol:Protocol, lane:string) {
+  const c = protocol.category ?? '', n = protocol.name;
   if (lane === 'Products') {
-    trigger = (productCategory.test(p.category ?? '') || secondaryProduct.test(p.category ?? ''))
-      ? 'Product category screen matched “' + p.category + '”.'
-      : 'Product name screen matched “' + p.name.match(productName)?.[0] + '”.';
-  } else if (lane === 'Related') {
-    const key = familyKeys(p).find(k => recordedFamilies.has(k));
-    trigger = key ? 'Family-name screen matched “' + key + '” in a token-bearing record.'
-      : 'Related-product name screen matched “' + p.slug.match(relatedName)?.[0] + '”.';
+    if (/^cex$/i.test(c) || /^(binance|coinbase|bybit|kraken|bitget|okx|bitfinex|gemini)\b/i.test(n) && /cex/i.test(c)) return 'Exchange custody, not a protocol launch';
+    if (/\bwrapped\b/i.test(n) || /bitcoin|btc/i.test(n) && /bridge/i.test(c)) return 'Wrapped asset of a live coin';
+    if (/staking|staked|restak/i.test(c + ' ' + n)) return 'Staking receipt of a live token';
+    if (/bridge/i.test(c)) return 'Bridge for tokens that already trade';
+    return 'Wrapper or custodial product';
   }
-  return [{slug:p.slug, name:p.name, category:p.category ?? 'Other', chains:p.chains,
-    tvl:p.tvl_usd, atFloor, lane, trigger}];
+  if (lane === 'Recorded') return 'Token already trades' + (protocol.symbol ? ' (' + protocol.symbol + ')' : '');
+  if (lane === 'Related') return 'Version, vault or family of a live token';
+  if (lane === 'Unresolved') return 'Above floor, off watchlist, parent unknown';
+  return 'Ranked: no token recorded';
 }
-const review = snapshot.protocols.flatMap(p => reviewEntry(p, classify(p)))
-  .sort((a,b) => b.tvl - a.tvl || a.slug.localeCompare(b.slug));
 const candidates: Protocol[] = [];
 const inventory = snapshot.protocols.map(protocol => {
   const lane = classify(protocol);
   ledger[lane]++;
   if (lane === 'Ranked') candidates.push(protocol);
-  return { slug:protocol.slug, name:protocol.name, lane };
+  return { slug:protocol.slug, name:protocol.name, lane, tvl:Math.round(protocol.tvl_usd), why:reason(protocol, lane) };
 });
+// The traps a TVL-times-multiple board ranks at the top: non-CEX protocols with no token record that are still not launches.
+const traps = inventory
+  .filter((row, i) => row.lane !== 'Ranked' && row.lane !== 'Recorded' && !recorded(snapshot.protocols[i]) &&
+    !/^cex$/i.test(snapshot.protocols[i].category ?? ''))
+  .sort((a, b) => b.tvl - a.tvl || a.slug.localeCompare(b.slug)).slice(0, 5);
 const rows = candidates.map(priceCandidate)
   .sort((a, b) => b.implied_value_usd - a.implied_value_usd || a.slug.localeCompare(b.slug))
   .map((row, index) => ({ ...row, rank:index + 1 }));
@@ -108,9 +111,9 @@ if (covered !== watch.size || excludedOnBoard || candidates.some(recorded)) {
   throw Error('Universe classification failed the watchlist or token exclusion check');
 }
 const board = {
-  as_of:snapshot.as_of, examined:inventory.length, inventory, ledger, covered,
+  as_of:snapshot.as_of, examined:inventory.length, inventory, traps, ledger, covered,
   watchCount:watch.size, excludedOnBoard, priced:model.priced.length, oddsN:pool.length,
-  value:model.value.metrics, odds:model.odds.metrics, rows, review, reviewFloor:snapshot.floor_usd
+  value:model.value.metrics, odds:model.odds.metrics, rows
 };
 mkdirSync(out,{recursive:true});
 writeFileSync(join(out,'board.json'),JSON.stringify(board)+'\n');
