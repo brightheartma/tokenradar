@@ -6,7 +6,7 @@ export type Protocol = {
 export const recorded = (p: Protocol) => Boolean(p.symbol || p.gecko_id || p.mcap_usd !== null);
 export const age = (p: Protocol, date: string) => p.listed_at ? Math.max(0, (Date.parse(date) - Date.parse(p.listed_at)) / 86400000) : null;
 type Kind = 'value' | 'odds';
-type Term = 'size' | 'growth' | 'age' | 'sector' | 'network' | 'reach' | 'peers' | 'sectorSize' | 'sizeBend';
+type Term = 'size' | 'growth' | 'age' | 'sector' | 'network' | 'reach' | 'peers' | 'sectorSize';
 type Observation = ReturnType<typeof observe>;
 const mean = (values:number[]) => values.reduce((a,b)=>a+b,0)/values.length;
 function median(values:number[]) {
@@ -26,15 +26,7 @@ function fit(train:Observation[],terms:Term[],kind:Kind) {
   const adjustments:((x:Observation)=>number)[]=[];
   for(const term of terms){
     let adjust:(x:Observation)=>number;
-    if(term==='sizeBend'){
-      // A hinge in log TVL allows the slope above median size to differ.
-      const pivot=median(train.map(row=>row.size));
-      const hinge=(row:Observation)=>Math.max(0,Math.min(2,row.size-pivot));
-      const x=train.map(hinge), center=mean(x);
-      const slope=x.reduce((sum,v,i)=>sum+(v-center)*Math.max(-2.5,Math.min(2.5,residual[i])),0)/
-        (8+x.reduce((sum,v)=>sum+(v-center)**2,0));
-      adjust=row=>slope*(hinge(row)-center);
-    }else if(term==='sectorSize'){
+    if(term==='sectorSize'){
       const groups=new Map<string,number[]>();
       for(const row of train){
         const key=row.sector??'';
@@ -108,6 +100,11 @@ function calibrate(pool:Protocol[],kind:Kind,date:string) {
   }
   const loss = (misses:number[]) => mean(misses.map(miss =>
     kind === 'value' ? Math.abs(miss) : miss * miss));
+  // House-style baseline: one fixed cap/TVL multiple (the training median), no other terms.
+  const multiple = (training:Observation[], evaluation:Observation[]) => {
+    const k = median(training.map(row => row.y - row.size * Math.LN10));
+    return loss(evaluation.map(row => row.y - row.size * Math.LN10 - k));
+  };
   const scores = (terms:Term[]) => folds.map(fold =>
     loss(errors(fold.train, fold.test, terms)));
   const baseline = scores([]);
@@ -115,23 +112,34 @@ function calibrate(pool:Protocol[],kind:Kind,date:string) {
   const accepted:{term:Term, scores:number[]}[] = [];
   let best = baseline;
   const sequence:Term[] = ['size', 'growth', 'age', 'sector', 'network', 'reach', 'peers', 'sectorSize'];
-  if(kind==='value') sequence.push('sizeBend');
-  const trials:{term:Term,scores:number[],kept:boolean}[]=[];
   for (const term of sequence) {
     const candidate = scores([...terms, term]);
-    const kept=candidate.every((score,index)=>score<best[index]);
-    trials.push({term,scores:candidate,kept});
-    if (!kept) continue;
+    if (candidate.some((score, index) => score >= best[index])) continue;
     terms.push(term);
     accepted.push({ term, scores:candidate });
     best = candidate;
   }
-  // Equal-tail bands preserve skew. Use the outer limits of the two earlier cohorts.
-  const bounds=folds.map(f=>{
-    const e=errors(f.train,f.test,terms).sort((a,b)=>a-b);
-    return [e[Math.max(0,Math.floor(.1*(e.length+1))-1)],e[Math.min(e.length-1,Math.ceil(.9*(e.length+1))-1)]];
-  });
-  const lo=Math.min(...bounds.map(b=>b[0])), hi=Math.max(...bounds.map(b=>b[1]));
+  const quant=(a:number[],p:number)=>{const s=[...a].sort((x,y)=>x-y);return s[Math.min(s.length-1,Math.max(0,Math.floor(p*(s.length-1))))];};
+  const summarize=(m:number[],b:number[],f:number[])=>{
+    const aM=m.map(Math.abs),aB=b.map(Math.abs),aF=f.map(Math.abs);
+    return {n:m.length,med:median(aM),geo:mean(aM),baseMed:median(aB),baseGeo:mean(aB),multMed:median(aF),multGeo:mean(aF),
+      p10:quant(m,.10),p25:quant(m,.25),p75:quant(m,.75),p90:quant(m,.90),within3x:aM.filter(e=>e<=Math.log(3)).length};
+  };
+  let wf:ReturnType<typeof summarize>|null=null, looStats:ReturnType<typeof summarize>|null=null;
+  if(kind==='value'){
+    const run=(pairs:[Observation[],Observation][])=>{
+      const m:number[]=[],b:number[]=[],f:number[]=[];
+      for(const [tr,row] of pairs){
+        m.push(row.y-fit(tr,terms,kind)(row));
+        b.push(row.y-median(tr.map(r=>r.y)));
+        f.push(row.y-(row.size*Math.LN10+median(tr.map(r=>r.y-r.size*Math.LN10))));
+      }
+      return summarize(m,b,f);
+    };
+    wf=run(ordered.slice(15).map((row,i)=>[ordered.slice(0,i+15),row]));
+    looStats=run(all.map((row,i)=>[all.filter((_,j)=>j!==i),row]));
+  }
+  const lo = wf ? wf.p10 : 0, hi = wf ? wf.p90 : 0, q25 = wf ? wf.p25 : 0, q75 = wf ? wf.p75 : 0;
   const held=errors(dev,test,terms);
   const fitted=fit(all,terms,kind);
   const hits=(residuals:number[])=>residuals.filter(error=>error>=lo && error<=hi).length;
@@ -139,17 +147,25 @@ function calibrate(pool:Protocol[],kind:Kind,date:string) {
   const undated=all.filter(row=>!row.date);
   const undatedErrors=errors(ordered,undated,terms);
   const metrics={
-    terms,accepted,trials,cutoff,n:test.length,loss:loss(held),base:loss(errors(dev,test,[])),
-    coverage:hits(held)/test.length,lo,hi,baseline,folds:best,foldN:folds.map(f=>f.test.length),
-    undated:{n:undated.length,loss:loss(undatedErrors),base:loss(errors(ordered,undated,[])),hits:hits(undatedErrors)}
+    terms,accepted,cutoff,n:test.length,loss:loss(held),base:loss(errors(dev,test,[])),
+    coverage:hits(held)/test.length,lo,hi,q25,q75,wf,loo:looStats,baseline,folds:best,foldN:folds.map(f=>f.test.length),
+    undated:{n:undated.length,loss:loss(undatedErrors),base:loss(errors(ordered,undated,[])),hits:hits(undatedErrors)},
+    multiple:kind==='value'?{
+      held:multiple(dev,test), undated:multiple(ordered,undated),
+      folds:folds.map(f=>multiple(f.train,f.test))
+    }:null
   };
   return {
-    metrics,lo,hi,
+    metrics,lo,hi,q25,q75,
     predict:(p:Protocol)=>fitted(observe(p,date,kind)),
     explain:(p:Protocol)=>fitted.explain(observe(p,date,kind))
   };
 }
 export function models(pool:Protocol[],date:string) {
   const priced=pool.filter(p=>p.mcap_usd!==null && p.mcap_usd>0);
-  return {priced,value:calibrate(priced,'value',date),odds:calibrate(pool,'odds',date)};
+  const value=calibrate(priced,'value',date), odds=calibrate(pool,'odds',date);
+  const obs=priced.map(p=>observe(p,date,'value'));
+  // Leave-one-out estimate for each priced peer so detail views show out-of-sample peer accuracy.
+  const peerLoo=new Map(priced.map((p,i)=>[p.slug,Math.round(Math.exp(fit(obs.filter((_,j)=>j!==i),value.metrics.terms,'value')(obs[i])))]));
+  return {priced,peerLoo,value,odds};
 }

@@ -2,19 +2,39 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Fieldwork | Launch radar</title><link rel="stylesheet" href="app.css"></head><body>
 <header><div class="brand"><i>◩</i> FIELDWORK <span>/ Protocol intelligence</span></div><div id="stamp"></div></header>
-<main><section id="overview"><div class="heading"><div><small>RESEARCH TERMINAL &nbsp; / &nbsp; NO TOKEN RECORDED</small><h1>Launch radar<span>.</span></h1><p id="intro"></p></div>
-<figure><figcaption>WALLET NET / HOUR BY IMPLIED CAP</figcaption><canvas width="660" height="150" id="map" aria-label="Scatter of implied value versus net per hour"></canvas><div>Smaller implied cap <span>Larger →</span></div></figure></div>
-<section id="fit-example" aria-label="Highest ranked protocol valuation"></section>
-<section id="comparison" aria-labelledby="comparison-title">
-  <div class="comparison-heading">
-    <h2 id="comparison-title">What a $1,000 wallet earns</h2>
-    <p id="budget"></p>
+<main>
+<section id="overview">
+  <div class="heading">
+    <div><small>RESEARCH TERMINAL &nbsp; / &nbsp; NO TOKEN RECORDED</small><h1>Launch radar<span>.</span></h1><p id="intro"></p></div>
+    <figure><figcaption>WALLET NET / HOUR BY IMPLIED CAP</figcaption><canvas width="660" height="150" id="map" aria-label="Scatter of implied value versus net per hour"></canvas><div>Smaller implied cap <span>Larger →</span></div></figure>
   </div>
-  <div id="leaders"></div>
-</section><div class="panels"><article><h2>Universe ledger</h2><div id="ledger"></div></article><article><h2>Value model · self-check</h2><div id="model"></div></article></div>
-<section id="sensitivity" hidden></section><div class="boardhead"><h2 id="boardtitle">Protocol board</h2><span id="count" role="status"></span></div>
-<div class="tools">
-<nav aria-label="Board filter" id="filters"></nav><input id="search" aria-label="Search protocols" placeholder="Search name, sector, chain…">
-<select id="sort" aria-label="Sort the board"><option value="rank">Implied value ↓</option><option value="hourly">Net / hour ↓</option><option value="odds">Token proxy ↓</option><option value="tvl">TVL ↓</option></select></div>
-<div class="scroll"><table aria-labelledby="boardtitle"><thead><tr><th>Rank</th><th>Protocol / sector</th><th>TVL / 7 days</th><th>Proxy / age</th><th>If launched</th><th>Implied cap</th><th>Wallet verdict</th><th>Gross / cost</th><th>Net / hr</th></tr></thead><tbody id="list"></tbody></table></div></section>
-<section id="detail" hidden></section></main><script src="../data.js"></script><script src="wallet.js"></script><script src="app.js"></script></body></html>
+  <section id="comparison" aria-labelledby="comparison-title">
+    <div class="comparison-heading"><h2 id="comparison-title">What a $1,000 wallet earns</h2><p id="budget"></p></div>
+    <div id="leaders"></div>
+  </section>
+  <div class="panels">
+    <article><h2>Universe ledger</h2><div id="ledger"></div></article>
+    <article><h2>Value model · walk-forward</h2><div id="model"></div></article>
+  </div>
+  <section id="tray" hidden aria-label="Protocol comparison tray"></section>
+  <div class="boardhead"><h2 id="boardtitle">Protocol board</h2><span id="count" role="status"></span></div>
+  <div class="tools">
+    <nav aria-label="Board filter" id="filters"></nav>
+    <select id="sector" aria-label="Filter by sector"></select>
+    <input id="search" aria-label="Search protocols" placeholder="Search name, sector, chain…">
+    <button id="toggle-sandbox" type="button" aria-expanded="false">Scenario ▾</button>
+    <button id="csv" type="button">Export CSV ↓</button>
+  </div>
+  <div id="sandboxbar" class="sandboxbar" hidden aria-label="Live wallet sandbox">
+    <span>LIVE WALLET SANDBOX · REPRICES EVERY ROW</span>
+    <label>Stake <select id="s-deposit"><option value="250">$250</option><option value="1000" selected>$1k</option><option value="5000">$5k</option></select></label>
+    <label>Pool <select id="s-drop"><option value="0.01">1%</option><option value="0.025">2.5%</option><option value="0.05" selected>5%</option><option value="0.1">10%</option></select></label>
+    <label>Hold <select id="s-days"><option value="30">30d</option><option value="90" selected>90d</option><option value="180">180d</option></select></label>
+    <button id="s-reset" type="button">Reset default</button>
+  </div>
+  <div class="scroll"><table aria-labelledby="boardtitle"><thead id="head"></thead><tbody id="list"></tbody></table></div>
+</section>
+<section id="detail" hidden></section>
+<section id="compare" hidden></section>
+</main>
+<script src="../data.js"></script><script src="wallet.js"></script><script src="app.js"></script></body></html>

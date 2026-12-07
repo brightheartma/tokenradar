@@ -90,7 +90,7 @@ export function fieldPlan(p: Subject & {tvl_usd:number,change_7d:number|null}, d
     'Size the trial at '+share+' ppm of snapshot TVL across '+p.chains.length+' networks. Confirm $1,000 can exit on '+chain+'. '+drift,
     (verdict==='SKIP'?'Paper entry only.':'Simulate entry before funding.')+' Base gross $'+gross.toFixed(2)+' versus $'+costs.toFixed(2)+' in costs. The modeled allocation must reach '+(100*breakEven).toFixed(2)+'% of launch cap to break even.',
     'Save the quote, asset units and receipt or simulation ID. Record '+(days===null?'unknown tracking age':days+' days tracked')+' separately from any eligibility start date.',
-    'At days 30, 60 and 90 update eligible TVL, fees and the exit quote. At the original share, a 5% pool needs $'+Math.ceil(wallet.requiredImpliedCap).toLocaleString('en-US')+' of implied cap for $15 per active hour. Recompute after dilution.',
+    'On days 30, 60 and 90 recheck user eligibility, remaining capacity and the exit quote. End the trial if terms change.',
     'Quote a full exit on '+chain+' and check the proceeds against principal. Budget $'+legFee+' for exit. Revoke unused approvals and log any extra fee.',
     'At day 90 compare the assumed 5% pool with the '+(100*wallet.farmPool).toFixed(2)+'% needed for $15 per active hour. A half pool leaves $'+halfNet.toFixed(2)+' net ('+wallet.halfVerdict+'); no distribution costs $'+costs.toFixed(2)+' before asset losses.'
   ];
